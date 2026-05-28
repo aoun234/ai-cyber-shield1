@@ -119,6 +119,90 @@ class ScanResponse(BaseModel):
 class ChatResponse(BaseModel):
     reply: str
 
+# ========== FALLBACK EXPLANATIONS FOR COMMON VULNERABILITIES ==========
+FALLBACK_EXPLANATIONS = {
+    "Missing CSP": {
+        "attack": "Attacker can inject malicious scripts (XSS) into your web pages.",
+        "impact": "Session hijacking, data theft, website defacement.",
+        "fix": "Add a Content-Security-Policy header allowing only trusted sources."
+    },
+    "Missing X-Frame-Options": {
+        "attack": "Attacker can embed your site in an iframe and trick users into clicking.",
+        "impact": "Clickjacking attacks, leading to account compromise.",
+        "fix": "Add X-Frame-Options header with value DENY or SAMEORIGIN."
+    },
+    "Missing HSTS": {
+        "attack": "Attacker can force users to use insecure HTTP connection.",
+        "impact": "Man-in-the-middle attacks, cookie theft.",
+        "fix": "Enable HSTS header with max-age and includeSubDomains."
+    },
+    "No HTTPS": {
+        "attack": "Attacker can intercept and read all data sent between user and server.",
+        "impact": "Data breach, credential theft, session hijacking.",
+        "fix": "Redirect all HTTP traffic to HTTPS and enable HSTS."
+    },
+    "Open port 80": {
+        "attack": "Attacker can access unencrypted web traffic or exploit web server vulnerabilities.",
+        "impact": "Information disclosure, website defacement.",
+        "fix": "Close port 80 if not needed, or redirect to HTTPS."
+    },
+    "Open port 443": {
+        "attack": "Attacker can probe for vulnerabilities in the HTTPS service.",
+        "impact": "Potential server compromise or data leak.",
+        "fix": "Keep web server patched and follow security best practices."
+    },
+    "Open port 22": {
+        "attack": "Attacker can attempt brute-force login or exploit SSH vulnerabilities.",
+        "impact": "Unauthorized server access, data theft.",
+        "fix": "Disable SSH if not required; otherwise use key-based auth."
+    },
+    "Open port 3306": {
+        "attack": "Attacker can attempt to connect directly to the database.",
+        "impact": "Data theft, deletion, or ransomware.",
+        "fix": "Bind MySQL to localhost only or use firewall rules."
+    },
+    "SQLi risk": {
+        "attack": "Attacker can inject SQL commands into input fields.",
+        "impact": "Database compromise, data exfiltration.",
+        "fix": "Use parameterized queries or prepared statements."
+    },
+    "XSS risk": {
+        "attack": "Attacker can inject malicious scripts into web pages.",
+        "impact": "Session hijacking, redirects, defacement.",
+        "fix": "Sanitize user input and use output encoding."
+    },
+    "forms found": {
+        "attack": "Forms can be used to submit data; they may be vulnerable to injection.",
+        "impact": "Possible XSS or SQLi if inputs are not sanitized.",
+        "fix": "Validate and sanitize all form inputs on server side."
+    },
+    "CMS: WordPress": {
+        "attack": "Outdated plugins or themes can be exploited.",
+        "impact": "Site takeover, data breach.",
+        "fix": "Keep WordPress core, plugins, and themes updated."
+    },
+    "CMS: Joomla": {
+        "attack": "Known vulnerabilities in extensions or core.",
+        "impact": "Defacement, data theft.",
+        "fix": "Regularly update Joomla and extensions."
+    },
+    "CMS: Drupal": {
+        "attack": "Unpatched Drupal core vulnerabilities.",
+        "impact": "Remote code execution, data loss.",
+        "fix": "Apply security updates promptly."
+    },
+    "CMS: Unknown": {
+        "attack": "No specific attack explanation needed.",
+        "impact": "Low risk or informational.",
+        "fix": "Monitor as usual."
+    },
+    "Site unreachable": {
+        "attack": "Cannot connect to the website.",
+        "impact": "Scan failed.",
+        "fix": "Check the URL or website availability."
+    }
+}
+
 # ========== SCANNING FUNCTIONS ==========
 def check_sql_injection(url: str, session):
     findings = []
@@ -187,6 +271,12 @@ def detect_cms(html: str):
     return "Unknown"
 
 def get_ai_explanation(vuln_type: str):
+    # First, check if we have a predefined fallback explanation
+    for key, data in FALLBACK_EXPLANATIONS.items():
+        if key.lower() in vuln_type.lower():
+            return data["attack"], data["impact"], data["fix"]
+
+    # If not found in fallback, try Gemini API (for new/unknown attacks)
     prompt = f"""You are a cybersecurity expert. Explain the following vulnerability in EXACT format:
 
 Vulnerability: {vuln_type}
@@ -216,8 +306,10 @@ Do not add any extra text."""
             fix = "Apply security patches and input validation."
         return attack, impact, fix
     except Exception as e:
-        print(f"AI error: {e}")
-        return "AI explanation unavailable", "Check API key/quota", "Contact support."
+        print(f"Gemini API failed: {e}. Using ultimate fallback.")
+        return ("Security vulnerability detected.",
+                "May lead to data theft or system compromise.",
+                "Consult security documentation for fixes.")
 
 def chat_response(message: str):
     prompt = f"You are a cybersecurity AI assistant. Answer simply:\n{message}"
@@ -239,8 +331,6 @@ def scan_website(url: str):
         return [Vulnerability(type="Site unreachable", risk="HIGH")], 0
 
     vulns = []
-
-    # ----- ML DETECTION REMOVED -----
 
     # HTTPS
     if not url.startswith("https"):
